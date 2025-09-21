@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>可調整重力的最速降線 (Brachistochrone curve) 模擬器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a202c;
+            color: #e2e8f0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container {
+            background-color: #2d3748;
+            border-radius: 1rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            padding: 2.5rem;
+            width: 100%;
+            max-width: 900px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        canvas {
+            border: 2px solid #4a5568;
+            border-radius: 0.75rem;
+            background-color: #1a202c;
+            box-shadow: inset 0 2px 4px 0 rgba(0, 0, 0, 0.06);
+            touch-action: none; /* Prevent browser from handling touch */
+        }
+        .button-group {
+            display: flex;
+            gap: 1rem;
+            margin-top: 1.5rem;
+        }
+        .info-panel {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 1rem;
+            width: 100%;
+            margin-top: 1.5rem;
+            text-align: center;
+        }
+        .path-info {
+            background-color: #4a5568;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .path-title {
+            font-weight: bold;
+            font-size: 1.1rem;
+            margin-bottom: 0.5rem;
+        }
+        .path-color-box {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            margin-bottom: 0.5rem;
+            border: 2px solid #cbd5e0;
+        }
+        .gravity-control {
+            margin-top: 1.5rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 400px;
+        }
+        .gravity-control label {
+            margin-bottom: 0.5rem;
+        }
+        .gravity-control input[type="range"] {
+            width: 100%;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-200 flex flex-col items-center p-6">
+    <div class="container">
+        <h1 class="text-3xl font-bold mb-4 text-center">最速降線 (Brachistochrone curve) 模擬器</h1>
+        <p class="text-center mb-6 max-w-xl text-gray-400">
+            點擊「開始模擬」觀察不同軌道上的球，在重力作用下哪一個最先到達終點。<br>
+            Click "Start Simulation" to see which ball on different tracks reaches the finish line first under gravity.
+        </p>
+        <canvas id="simulationCanvas" width="800" height="400" class="mb-6"></canvas>
+        <div class="button-group">
+            <button id="startButton" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-full shadow-lg transition duration-300 transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50">開始模擬<br>Start</button>
+            <button id="resetButton" class="bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-6 rounded-full shadow-lg transition duration-300 transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-opacity-50">重置<br>Reset</button>
+        </div>
+        
+        <div class="gravity-control">
+            <label for="gravitySlider" class="text-lg">重力加速度 (g): <span id="gravityValue">9.81</span> m/s²<br>Gravity (g)</label>
+            <input type="range" id="gravitySlider" min="1" max="20" value="9.81" step="0.01">
+        </div>
+
+        <div id="infoPanel" class="info-panel">
+            <!-- Information for each path will be displayed here -->
+        </div>
+    </div>
+
+    <script>
+        // 設定 Canvas 和物理常數
+        // Setup Canvas and physical constants
+        const canvas = document.getElementById('simulationCanvas');
+        const ctx = canvas.getContext('2d');
+        let g = 9.81; // 重力加速度 (Gravity), now adjustable
+        const endX = 700;
+        const endY = 300;
+        const startX = 100;
+        const startY = 100;
+        const scale = 1.0;
+        let animationFrameId = null;
+        let isSimulating = false;
+
+        // UI 元素
+        // UI Elements
+        const startButton = document.getElementById('startButton');
+        const resetButton = document.getElementById('resetButton');
+        const gravitySlider = document.getElementById('gravitySlider');
+        const gravityValueSpan = document.getElementById('gravityValue');
+
+        // 定義球和路徑的顏色
+        // Define colors for balls and paths
+        const colors = {
+            '直線': '#F56565', // 紅色 / Red
+            '拋物線': '#ECC94B', // 黃色 / Yellow
+            '最速降線': '#48BB78' // 綠色 / Green
+        };
+        const ballRadius = 8;
+        const ballColor = '#cbd5e0';
+
+        // 模擬數據結構
+        // Simulation data structures
+        let paths = [];
+        let balls = [];
+        const infoElements = {};
+
+        // 函數：創建路徑點
+        // Function: Create path points
+        function createPath(name, color, pointFunction) {
+            const path = [];
+            let time = 0;
+            let lastX = startX;
+            let lastY = startY;
+
+            // 為了確保最終點精確，我們產生 1000 個點，並在最後加入終點
+            // To ensure the final point is accurate, we generate 1000 points and add the endpoint at the end.
+            for (let i = 0; i < 1000; i++) {
+                const t = i / 999;
+                const point = pointFunction(t);
+                const x = startX + point.x * scale;
+                const y = startY + point.y * scale;
+                const h = y - startY;
+
+                // 計算速度
+                // Calculate velocity
+                let velocity = Math.sqrt(2 * g * h);
+                if (velocity < 0.001) velocity = 0.001; // 避免除以零 / Avoid division by zero
+
+                // 計算時間
+                // Calculate time
+                let segmentTime = 0;
+                if (i > 0) {
+                    const dx = x - lastX;
+                    const dy = y - lastY;
+                    const ds = Math.sqrt(dx * dx + dy * dy);
+                    const lastVelocity = Math.sqrt(2 * g * (lastY - startY));
+                    const avgVelocity = (velocity + lastVelocity) / 2;
+                    if (avgVelocity > 0) {
+                        segmentTime = ds / avgVelocity;
+                    }
+                }
+                time += segmentTime;
+
+                path.push({ x, y, time });
+                lastX = x;
+                lastY = y;
+            }
+            
+            // 為了確保線條完美連接，強制加入終點
+            // To ensure the line connects perfectly, force the endpoint to be added.
+            path.push({ x: endX, y: endY, time: time });
+            paths.push({ name, color, path, totalTime: time });
+        }
+
+        // 函數：定義不同路徑的幾何學
+        // Function: Define the geometry of different paths
+        function createPaths() {
+            // 重置路徑和球
+            // Reset paths and balls
+            paths = [];
+            
+            // 所有路徑都從 (startX, startY) 開始，到 (endX, endY) 結束
+            // All paths start from (startX, startY) and end at (endX, endY)
+            const targetX = endX - startX;
+            const targetY = endY - startY;
+            
+            // 直線：使用線性插值從起點到終點
+            // Straight Line: Use linear interpolation from start to end
+            createPath('直線 (Straight Line)', colors['直線'], t => {
+                const x = targetX * t;
+                const y = targetY * t;
+                return { x, y };
+            });
+
+            // 拋物線：y = ax^2 + bx + c，確保經過起點 (0,0) 和終點 (targetX, targetY)
+            // Parabola: y = ax^2 + bx + c, ensuring it passes through (0,0) and (targetX, targetY)
+            createPath('拋物線 (Parabolic Curve)', colors['拋物線'], t => {
+                const x = targetX * t;
+                const y = targetY * t * t;
+                return { x, y };
+            });
+            
+            // 最速降線 (旋輪線)：使用參數方程 x = r(theta - sin(theta)), y = r(1 - cos(theta))
+            // Brachistochrone (Cycloid): Use parametric equations x = r(theta - sin(theta)), y = r(1 - cos(theta))
+            // 透過二分法精確地找到能讓曲線經過終點 (targetX, targetY) 的 theta 值和 r
+            // Find the theta and r values that make the curve pass through the endpoint (targetX, targetY) using binary search.
+            let lowTheta = 0, highTheta = Math.PI;
+            let finalTheta = 0;
+            for (let i = 0; i < 50; i++) {
+                let midTheta = (lowTheta + highTheta) / 2;
+                let rTest = targetY / (1 - Math.cos(midTheta));
+                if (rTest * (midTheta - Math.sin(midTheta)) > targetX) {
+                    highTheta = midTheta;
+                } else {
+                    lowTheta = midTheta;
+                }
+            }
+            finalTheta = (lowTheta + highTheta) / 2;
+            const r = targetY / (1 - Math.cos(finalTheta));
+            const totalTheta = finalTheta;
+
+            createPath('最速降線 (Brachistochrone)', colors['最速降線'], t => {
+                const currentTheta = totalTheta * t;
+                const x = r * (currentTheta - Math.sin(currentTheta));
+                const y = r * (1 - Math.cos(currentTheta));
+                return { x, y };
+            });
+        }
+
+        // 函數：初始化模擬
+        // Function: Initialize the simulation
+        function initSimulation() {
+            // 清空舊的資訊面板
+            // Clear old info panel
+            const infoPanel = document.getElementById('infoPanel');
+            infoPanel.innerHTML = '';
+            
+            createPaths();
+            paths.sort((a, b) => a.totalTime - b.totalTime); // 根據計算出的時間排序 / Sort by calculated time
+
+            // 初始化球和顯示面板
+            // Initialize balls and display panel
+            balls = [];
+            for (let i = 0; i < paths.length; i++) {
+                 const p = paths[i];
+                 balls.push({
+                     pathName: p.name,
+                     positionIndex: 0,
+                     completed: false,
+                     color: p.color
+                 });
+             
+                 const pathInfoDiv = document.createElement('div');
+                 pathInfoDiv.className = 'path-info';
+                 pathInfoDiv.innerHTML = `
+                     <div class="path-color-box" style="background-color: ${p.color};"></div>
+                     <div class="path-title">${p.name}</div>
+                     <div class="path-time" id="time-${p.name}">0.00 秒 (sec)</div>
+                 `;
+                 infoPanel.appendChild(pathInfoDiv);
+                 infoElements[p.name] = pathInfoDiv.querySelector('.path-time');
+            }
+            draw();
+        }
+
+        // 函數：繪製所有元素
+        // Function: Draw all elements
+        function draw() {
+            // 清除畫布
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 繪製路徑
+            // Draw paths
+            paths.forEach(p => {
+                ctx.beginPath();
+                ctx.moveTo(p.path[0].x, p.path[0].y);
+                p.path.forEach(point => {
+                    ctx.lineTo(point.x, point.y);
+                });
+                ctx.strokeStyle = p.color;
+                ctx.lineWidth = 4;
+                ctx.stroke();
+            });
+
+            // 繪製起點和終點標記
+            // Draw start and end point markers
+            ctx.fillStyle = '#cbd5e0';
+            ctx.beginPath();
+            ctx.arc(startX, startY, 10, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.font = '20px Inter';
+            ctx.fillText('A', startX - 25, startY + 5);
+            ctx.fillText('B', endX + 15, endY + 5);
+
+            ctx.beginPath();
+            ctx.arc(endX, endY, 10, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 繪製球
+            // Draw balls
+            balls.forEach(ball => {
+                const pathData = paths.find(p => p.name === ball.pathName).path;
+                const point = pathData[ball.positionIndex];
+                ctx.beginPath();
+                ctx.arc(point.x, point.y, ballRadius, 0, Math.PI * 2);
+                ctx.fillStyle = ball.color;
+                ctx.fill();
+                ctx.strokeStyle = '#cbd5e0';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            });
+        }
+
+        // 函數：更新模擬狀態
+        // Function: Update simulation state
+        let startTime = null;
+        function updateSimulation(timestamp) {
+            if (!startTime) startTime = timestamp;
+            const elapsed = (timestamp - startTime) / 1000;
+
+            let allCompleted = true;
+
+            balls.forEach(ball => {
+                const pathData = paths.find(p => p.name === ball.pathName).path;
+                if (!ball.completed) {
+                    let targetIndex = 0;
+                    while (targetIndex < pathData.length - 1 && pathData[targetIndex].time <= elapsed) {
+                        targetIndex++;
+                    }
+                    ball.positionIndex = targetIndex;
+                    if (ball.positionIndex >= pathData.length - 1) {
+                        ball.positionIndex = pathData.length - 1;
+                        ball.completed = true;
+                    }
+                }
+                
+                if (!ball.completed) {
+                    allCompleted = false;
+                }
+                
+                // 更新時間顯示
+                // Update time display
+                const currentTime = pathData[ball.positionIndex].time;
+                infoElements[ball.pathName].innerText = `${currentTime.toFixed(2)} 秒 (sec)`;
+            });
+            
+            draw();
+
+            if (!allCompleted) {
+                animationFrameId = requestAnimationFrame(updateSimulation);
+            } else {
+                 isSimulating = false;
+                 // 增加一個短暫延遲，讓使用者有機會看到所有球在終點線停下
+                 // Add a short delay to allow the user to see all balls stop at the finish line
+                 setTimeout(() => {
+                     // 顯示最終結果
+                     // Display final results
+                     paths.forEach(p => {
+                        infoElements[p.name].innerText = `${p.totalTime.toFixed(2)} 秒 (sec) (完成 / Completed)`;
+                     });
+                     // 添加完成提示
+                     // Add completion message
+                     const fastestPath = paths[0].name.split(' ')[0]; // 只取中文名稱
+                     const slowestPath = paths[paths.length - 1].name.split(' ')[0];
+                     alert(`模擬完成！ / Simulation Complete!\n\n${fastestPath} 最快到達，耗時 ${paths[0].totalTime.toFixed(2)} 秒。\n${slowestPath} 最慢。
+                     \n\nThe ${fastestPath.replace(/最速降線/,'Brachistochrone').replace(/直線/,'Straight Line').replace(/拋物線/,'Parabolic Curve')} was the fastest, taking ${paths[0].totalTime.toFixed(2)} seconds.\nThe ${slowestPath.replace(/最速降線/,'Brachistochrone').replace(/直線/,'Straight Line').replace(/拋物線/,'Parabolic Curve')} was the slowest.`);
+                 }, 500);
+            }
+        }
+
+        // 函數：啟動模擬
+        // Function: Start simulation
+        function startSimulation() {
+            if (isSimulating) return;
+            isSimulating = true;
+            startTime = null;
+            animationFrameId = requestAnimationFrame(updateSimulation);
+        }
+
+        // 函數：重置模擬
+        // Function: Reset simulation
+        function resetSimulation() {
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+            }
+            isSimulating = false;
+            balls.forEach(ball => {
+                ball.positionIndex = 0;
+                ball.completed = false;
+            });
+            Object.values(infoElements).forEach(el => {
+                el.innerText = '0.00 秒 (sec)';
+            });
+            draw();
+        }
+
+        // 監聽按鈕事件
+        // Listen to button events
+        startButton.addEventListener('click', startSimulation);
+        resetButton.addEventListener('click', resetSimulation);
+        
+        // 監聽滑桿變化
+        // Listen to slider changes
+        gravitySlider.addEventListener('input', (event) => {
+            g = parseFloat(event.target.value);
+            gravityValueSpan.innerText = g.toFixed(2);
+            resetSimulation(); // 重置並根據新的重力值重新計算路徑 / Reset and recalculate paths based on new gravity value
+        });
+
+        // 初始化
+        // Initialize
+        window.onload = function() {
+            initSimulation();
+        };
+
+        // 避免 alert 阻擋，用簡單的 modal 替代
+        // Use a simple modal instead of alert to avoid blocking
+        function alert(message) {
+            const modal = document.createElement('div');
+            modal.className = 'fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center p-4 z-50';
+            modal.innerHTML = `
+                <div class="bg-gray-800 p-8 rounded-lg shadow-2xl max-w-sm text-center">
+                    <p class="mb-6 text-lg">${message}</p>
+                    <button id="closeModal" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-full transition duration-300">關閉<br>Close</button>
+                </div>
+            `;
+            document.body.appendChild(modal);
+            document.getElementById('closeModal').onclick = () => document.body.removeChild(modal);
+        }
+    </script>
+</body>
+</html>
